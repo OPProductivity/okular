@@ -9,6 +9,7 @@
 #define OKULAR_SCRIPT_JS_APP_P_H
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJSValue>
 #include <QObject>
 #include <QPoint>
@@ -36,8 +37,6 @@ class JSApp : public QObject
 
 public:
     explicit JSApp(DocumentPrivate *doc, QTimer *watchdogTimer, QObject *parent = nullptr);
-    ~JSApp() override;
-    static void clearCachedFields();
 
     int formsVersion() const;
     QString language() const;
@@ -63,7 +62,8 @@ public:
     Q_INVOKABLE QJSValue okular_popUpMenuEx(const QJSValue &arguments);
 
 private:
-    QJSValue wrapTimer(QTimer *timer) const;
+    QTimer *createTimer();
+    QJSValue wrapTimer(QTimer *timer);
     void runTimerScript(const QString &script);
     void cancelTimers();
     QElapsedTimer m_callbackWindow;
@@ -73,6 +73,7 @@ private:
 
     DocumentPrivate *m_doc = nullptr;
     QTimer *m_watchdogTimer = nullptr;
+    QHash<int, QTimer *> m_timerCache;
 };
 
 }

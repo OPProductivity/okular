@@ -24,12 +24,14 @@
 #include "config-okular.h"
 #include "js_fullscreen_p.h"
 
+#include <atomic>
+
 using namespace Okular;
 
 #define OKULAR_TIMERID QStringLiteral("okular_timerID")
 
-typedef QHash<int, QTimer *> TimerCache;
-Q_GLOBAL_STATIC(TimerCache, g_timerCache)
+// Keep the fork's process-wide resource limit without sharing timer objects.
+static std::atomic_int s_activeTimers = 0;
 
 // the acrobat version we fake
 static const double fake_acroversion = 8.00;
@@ -287,12 +289,12 @@ void JSApp::goForward()
 // app.setInterval()
 QJSValue JSApp::setInterval(const QString &cExpr, int nMilliseconds)
 {
-    if (g_timerCache->size() >= 128 || findChildren<QTimer *>(QString(), Qt::FindDirectChildrenOnly).size() >= 32) {
+    QTimer *timer = createTimer();
+    if (!timer) {
         return QJSValue(QJSValue::UndefinedValue);
     }
-    QTimer *timer = new QTimer(this);
 
-    QObject::connect(timer, &QTimer::timeout, m_doc->m_parent, [=, this]() { runTimerScript(cExpr); });
+    QObject::connect(timer, &QTimer::timeout, this, [this, cExpr]() { runTimerScript(cExpr); });
 
     timer->start(qMax(nMilliseconds, 10));
 
@@ -303,27 +305,25 @@ QJSValue JSApp::setInterval(const QString &cExpr, int nMilliseconds)
 void JSApp::clearInterval(const QJSValue &oInterval)
 {
     const int timerId = oInterval.property(OKULAR_TIMERID).toInt();
-    QTimer *timer = g_timerCache->value(timerId);
-    if (timer != nullptr && timer->parent() == this) {
+    if (QTimer *timer = m_timerCache.take(timerId)) {
         timer->stop();
-        g_timerCache->remove(timerId);
-        delete timer;
+        timer->deleteLater();
     }
 }
 
 // app.setTimeOut()
 QJSValue JSApp::setTimeOut(const QString &cExpr, int nMilliseconds)
 {
-    if (g_timerCache->size() >= 128 || findChildren<QTimer *>(QString(), Qt::FindDirectChildrenOnly).size() >= 32) {
+    QTimer *timer = createTimer();
+    if (!timer) {
         return QJSValue(QJSValue::UndefinedValue);
     }
-    QTimer *timer = new QTimer(this);
     timer->setSingleShot(true);
 
     timer->start(qMax(nMilliseconds, 10));
     const int id = timer->timerId();
     QObject::connect(timer, &QTimer::timeout, this, [this, timer, id, cExpr]() {
-        g_timerCache->remove(id);
+        m_timerCache.remove(id);
         timer->deleteLater();
         runTimerScript(cExpr);
     });
@@ -333,14 +333,7 @@ QJSValue JSApp::setTimeOut(const QString &cExpr, int nMilliseconds)
 // app.clearTimeOut()
 void JSApp::clearTimeOut(const QJSValue &oTime)
 {
-    const int timerId = oTime.property(OKULAR_TIMERID).toInt();
-    QTimer *timer = g_timerCache->value(timerId);
-
-    if (timer != nullptr && timer->parent() == this) {
-        timer->stop();
-        g_timerCache->remove(timerId);
-        delete timer;
-    }
+    clearInterval(oTime);
 }
 
 // app.popUpMenuEx()
@@ -407,24 +400,27 @@ JSApp::JSApp(DocumentPrivate *doc, QTimer *watchdogTimer, QObject *parent)
 {
 }
 
-JSApp::~JSApp()
+QTimer *JSApp::createTimer()
 {
-    for (auto it = g_timerCache->begin(); it != g_timerCache->end();) {
-        if (it.value()->parent() == this) {
-            it = g_timerCache->erase(it);
-        } else {
-            ++it;
-        }
+    if (findChildren<QTimer *>(QString(), Qt::FindDirectChildrenOnly).size() >= 32) {
+        return nullptr;
     }
+    if (s_activeTimers.fetch_add(1, std::memory_order_relaxed) >= 128) {
+        s_activeTimers.fetch_sub(1, std::memory_order_relaxed);
+        return nullptr;
+    }
+    auto *timer = new QTimer(this);
+    connect(timer, &QObject::destroyed, []() { s_activeTimers.fetch_sub(1, std::memory_order_relaxed); });
+    return timer;
 }
 
 void JSApp::cancelTimers()
 {
-    for (QTimer *timer : findChildren<QTimer *>(QString(), Qt::FindDirectChildrenOnly)) {
-        g_timerCache->remove(timer->timerId());
+    for (QTimer *timer : std::as_const(m_timerCache)) {
         timer->stop();
         timer->deleteLater();
     }
+    m_timerCache.clear();
 }
 
 void JSApp::runTimerScript(const QString &script)
@@ -451,22 +447,14 @@ void JSApp::runTimerScript(const QString &script)
     }
 }
 
-QJSValue JSApp::wrapTimer(QTimer *timer) const
+QJSValue JSApp::wrapTimer(QTimer *timer)
 {
     QJSValue timerObject = qjsEngine(this)->newObject();
     timerObject.setProperty(OKULAR_TIMERID, timer->timerId());
 
-    g_timerCache->insert(timer->timerId(), timer);
+    m_timerCache.insert(timer->timerId(), timer);
 
     return timerObject;
-}
-
-void JSApp::clearCachedFields()
-{
-    if (g_timerCache) {
-        qDeleteAll(g_timerCache->begin(), g_timerCache->end());
-        g_timerCache->clear();
-    }
 }
 
 #include "moc_js_app_p.cpp"
