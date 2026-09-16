@@ -322,7 +322,7 @@ QJSValue JSApp::setTimeOut(const QString &cExpr, int nMilliseconds)
 
     timer->start(qMax(nMilliseconds, 10));
     const int id = timer->timerId();
-    QObject::connect(timer, &QTimer::timeout, m_doc->m_parent, [this, timer, id, cExpr]() {
+    QObject::connect(timer, &QTimer::timeout, this, [this, timer, id, cExpr]() {
         g_timerCache->remove(id);
         timer->deleteLater();
         runTimerScript(cExpr);
