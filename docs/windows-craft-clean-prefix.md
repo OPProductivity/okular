@@ -13,6 +13,17 @@ export of an existing Craft installation. On a PC that has never had Okular,
 an exported bundle supplied separately is sufficient. If you only have the
 repository, use the [automated public installer](windows-craft-build.md#automated-public-build).
 
+For an MSYS2-free build environment, use this replay procedure with the saved
+MSVC dependency export, standalone CMake, and Visual Studio 2022. The restored
+prefix contains the Qt, KDE and PDF dependencies and the required build tools,
+including jom. The original Craft root is used only as a metadata relocation
+string. The build and install take place in the separate prefix.
+
+The example below uses the reference profile's historical source revision. To
+build a newer Okular revision, use a clean checkout at that revision and pass
+its full commit to `--commit`. Keep the resulting build receipt with the
+dependency export identity.
+
 ## Inputs
 
 The [clean-prefix profile](craft-overrides/CleanPrefix.reference.json) pins the
