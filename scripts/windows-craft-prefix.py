@@ -27,6 +27,7 @@ PAYLOAD_ROOTS = frozenset("""
     bin certs cmake dev-utils doc etc html include lib libexec licenses metatypes
     mkspecs modules phrasebooks pkgconfig plugins qml sbin share site translations
 """.split())
+MSYS_LAUNCHER = "dev-utils/bin/msys.exe"
 KEY_FILES = (
     "bin/okular.exe", "bin/Okular6Core.dll", "bin/okular-spectre-render.exe",
     "plugins/kf6/parts/okularpart.dll",
@@ -108,6 +109,9 @@ def capture(craft: Path, install_manifest: Path, output: Path):
     missing = []
     for key, records in owners.items():
         path = next(iter(records.values()))[0]
+        if key == MSYS_LAUNCHER:
+            omitted["MSYS launcher"] += 1
+            continue
         if key in app_names or APP in records:
             kind = "installed-okular"
         elif key.split("/")[0] in PAYLOAD_ROOTS and not key.endswith(".pdb"):
@@ -191,7 +195,8 @@ def verify_or_restore(bundle: Path, kind: str, destination: Path | None):
         for info in infos:
             name = info.filename
             with zipped.open(info) as source:
-                if destination is None:
+                # Older locks can include the Craft MSYS launcher. Verify its bytes without restoring it.
+                if destination is None or (kind == "dependencies" and name.casefold() == MSYS_LAUNCHER):
                     actual = transfer(source)
                 else:
                     target = destination / name

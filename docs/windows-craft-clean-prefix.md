@@ -16,7 +16,8 @@ repository, use the [automated public installer](windows-craft-build.md#automate
 For an MSYS2-free build environment, use this replay procedure with the saved
 MSVC dependency export, standalone CMake, and Visual Studio 2022. The restored
 prefix contains the Qt, KDE and PDF dependencies and the required build tools,
-including jom. The original Craft root is used only as a metadata relocation
+including jom. The restore verifies the member hashes of older archives and
+skips their standalone Craft MSYS launcher. The original Craft root is used only as a metadata relocation
 string. The build and install take place in the separate prefix.
 
 The example below uses the reference profile's historical source revision. To
