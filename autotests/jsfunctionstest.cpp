@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QMenu>
 #include <QTest>
+#include <QStandardPaths>
 #include <QTimer>
 
 #include "../settings_core.h"
@@ -111,6 +112,7 @@ private:
 
 void JSFunctionsTest::initTestCase()
 {
+    QStandardPaths::setTestModeEnabled(true);
     Okular::SettingsCore::instance(QStringLiteral("jsfunctionstest"));
     QVERIFY(reopenDocument());
 }
@@ -251,56 +253,39 @@ void JSFunctionsTest::testDisplay()
     delete action;
 }
 
-void delay()
-{
-    QTime dieTime = QTime::currentTime().addSecs(2);
-    while (QTime::currentTime() < dieTime) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
-    }
-}
-
 void JSFunctionsTest::testSetClearInterval()
 {
     QVERIFY(reopenDocument());
-    Okular::ScriptAction *action = new Okular::ScriptAction(Okular::JavaScript, QStringLiteral("obj = new Object();obj.idx=0;\
-        obj.inc=function(){field = Doc.getField(Doc.getNthFieldName(obj.idx));\
-        field.display = display.visible;\
-        obj.idx = obj.idx + 1;};\
-        intv = app.setInterval('obj.inc()', 450);obj.idx;"));
-    m_document->processAction(action);
-    QVERIFY(m_fields[QStringLiteral("0.0")]->isVisible());
-    QVERIFY(!m_fields[QStringLiteral("0.3")]->isVisible());
-    delete action;
-    delay();
+    const auto *field = m_fields.value(QStringLiteral("0.3"));
+    QVERIFY(field);
+    QVERIFY(!field->isVisible());
+    Okular::ScriptAction start(Okular::JavaScript,
+                               QStringLiteral("var calls = 0;"
+                                              "var timer = app.setInterval(\"if (++calls >= 2) Doc.getField('0.3').display = display.visible;\", 50);"));
+    m_document->processAction(&start);
+    QTRY_VERIFY(field->isVisible());
 
-    action = new Okular::ScriptAction(Okular::JavaScript, QStringLiteral("app.clearInterval(intv);obj.idx;"));
-    m_document->processAction(action);
-    QVERIFY(m_fields[QStringLiteral("0.3")]->isVisible());
-    delete action;
+    Okular::ScriptAction stop(Okular::JavaScript, QStringLiteral("app.clearInterval(timer); Doc.getField('0.3').display = display.hidden;"));
+    m_document->processAction(&stop);
+    QTest::qWait(250);
+    QVERIFY(!field->isVisible());
 }
 
 void JSFunctionsTest::testSetClearTimeOut()
 {
-    Okular::ScriptAction *action = new Okular::ScriptAction(Okular::JavaScript, QStringLiteral("intv = app.setTimeOut('obj.inc()', 1);obj.idx;"));
-    m_document->processAction(action);
-    QVERIFY(m_fields[QStringLiteral("0.3")]->isVisible());
-    QVERIFY(!m_fields[QStringLiteral("0.4")]->isVisible());
-    delay();
-    delete action;
+    QVERIFY(reopenDocument());
+    const auto *field = m_fields.value(QStringLiteral("0.4"));
+    QVERIFY(field);
+    QVERIFY(!field->isVisible());
+    Okular::ScriptAction start(Okular::JavaScript, QStringLiteral("app.setTimeOut(\"Doc.getField('0.4').display = display.visible;\", 50);"));
+    m_document->processAction(&start);
+    QTRY_VERIFY(field->isVisible());
 
-    QVERIFY(m_fields[QStringLiteral("0.4")]->isVisible());
-
-    action = new Okular::ScriptAction(Okular::JavaScript, QStringLiteral("intv = app.setTimeOut('obj.inc()', 2000);obj.idx;"));
-    m_document->processAction(action);
-    QVERIFY(m_fields[QStringLiteral("0.4")]->isVisible());
-    delete action;
-
-    action = new Okular::ScriptAction(Okular::JavaScript, QStringLiteral("app.clearTimeOut(intv);obj.idx;"));
-    m_document->processAction(action);
-    QVERIFY(m_fields[QStringLiteral("0.4")]->isVisible());
-    delay();
-    QVERIFY(m_fields[QStringLiteral("0.4")]->isVisible());
-    delete action;
+    Okular::ScriptAction cancel(Okular::JavaScript,
+                                QStringLiteral("var timer = app.setTimeOut(\"Doc.getField('0.4').display = display.hidden;\", 100); app.clearTimeOut(timer);"));
+    m_document->processAction(&cancel);
+    QTest::qWait(250);
+    QVERIFY(field->isVisible());
 }
 
 void JSFunctionsTest::testGetOCGs()
