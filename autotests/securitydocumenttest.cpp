@@ -307,6 +307,41 @@ private Q_SLOTS:
         doc.processAction(&verify);
         QCOMPARE(static_cast<Okular::FormFieldText *>(doc.page(0)->formFields().first())->text(), QStringLiteral("nested confirmed"));
     }
+    void scriptsRemainIndependentAcrossOpenDocuments()
+    {
+        QTemporaryDir dir;
+        const QList<QByteArray> form = {
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (edit) /Rect [0 0 100 20] /P 3 0 R >>",
+        };
+        const auto firstFile = dir.filePath(QStringLiteral("first.pdf"));
+        const auto secondFile = dir.filePath(QStringLiteral("second.pdf"));
+        QVERIFY(writePdf(firstFile, form));
+        QVERIFY(writePdf(secondFile, form));
+
+        Okular::Document first(nullptr);
+        Okular::Document second(nullptr);
+        const auto mime = QStringLiteral("application/pdf");
+        QCOMPARE(open(first, firstFile, mime), Okular::Document::OpenSuccess);
+        QCOMPARE(open(second, secondFile, mime), Okular::Document::OpenSuccess);
+
+        Okular::ScriptAction setFirst(Okular::JavaScript, QStringLiteral("Doc.getField('edit').value = 'first document';"));
+        first.processAction(&setFirst);
+        Okular::ScriptAction startSecond(Okular::JavaScript,
+                                         QStringLiteral("var field = Doc.getField('edit');"
+                                                        "var ticker = app.setInterval(\"field.value = 'interval'; app.clearInterval(ticker);\", 50);"));
+        second.processAction(&startSecond);
+        first.closeDocument();
+
+        const auto *secondField = static_cast<Okular::FormFieldText *>(second.page(0)->formFields().first());
+        QTRY_COMPARE(secondField->text(), QStringLiteral("interval"));
+        Okular::ScriptAction finishSecond(Okular::JavaScript, QStringLiteral("app.setTimeOut(\"field.value = 'timeout';\", 20);"));
+        second.processAction(&finishSecond);
+        QTRY_COMPARE(secondField->text(), QStringLiteral("timeout"));
+    }
+
     void closingRenditionOwnership()
     {
         QTemporaryDir dir;
