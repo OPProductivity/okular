@@ -115,8 +115,18 @@ def registry_value(path, name=""):
         return None
 
 
-def registered_command():
-    return registry_value(PROG_ID + r"\shell\open\command")
+def pdf_registration():
+    return (
+        registry_value(PROG_ID + r"\shell\open\command"),
+        registry_value(r"Software\RegisteredApplications", APP),
+        registry_value(APP_KEY + r"\Capabilities\FileAssociations", ".pdf"),
+    )
+
+
+def pdf_default():
+    path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf"
+    return (registry_value(path + r"\UserChoice", "ProgId"),
+            registry_value(path + r"\UserChoiceLatest\ProgId", "ProgId"))
 
 
 def test_installer(installer, work, fixture, register):
@@ -129,10 +139,9 @@ def test_installer(installer, work, fixture, register):
            if not name.upper().startswith(("QT_", "QML", "CRAFT", "OKULAR_TEST_INSTANCE"))}
     env["PATH"] = os.pathsep.join(map(str, (system / "System32", system)))
     env["QT_QPA_PLATFORM"] = "offscreen"
-    previous = registered_command()
-    choice = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\UserChoice"
-    saved_default = registry_value(choice, "ProgId")
-    if register and previous is not None:
+    previous = pdf_registration()
+    saved_default = pdf_default()
+    if register and any(previous):
         raise ValueError("Registration testing needs a clean Windows profile")
     cmd = [installer, "/S", *([] if register else ["/NoRegister"]), f"/D={target}"]
     # /D must be the unquoted final option, even when the path contains spaces.
@@ -141,8 +150,9 @@ def test_installer(installer, work, fixture, register):
     for name, expected in content["files"].items():
         if identity(target / name) != expected:
             raise ValueError(f"Installer payload mismatch: {name}")
-    expected_command = f'"{target / "bin/okular.exe"}" "%1"' if register else previous
-    if registered_command() != expected_command or registry_value(choice, "ProgId") != saved_default:
+    expected_registration = (f'"{target / "bin/okular.exe"}" "%1"',
+                             APP_KEY + r"\Capabilities", PROG_ID.rsplit("\\", 1)[-1]) if register else previous
+    if pdf_registration() != expected_registration or pdf_default() != saved_default:
         raise ValueError("PDF registration or the pre-existing default does not match the test mode")
     isolated = runpy.run_path(str(HERE / "windows-craft-prefix.py"))
     modules = isolated["smoke"](target, None, fixture, work / "installed-pdf.log", env)
@@ -161,7 +171,7 @@ def test_installer(installer, work, fixture, register):
         time.sleep(0.5)
     if list(target.iterdir()) != [unrelated]:
         raise ValueError("Uninstall failed to remove its payload or removed an unrelated file")
-    if registered_command() != previous or registry_value(choice, "ProgId") != saved_default:
+    if pdf_registration() != previous or pdf_default() != saved_default:
         raise ValueError("Uninstall did not restore the expected registration state")
     result = {"source_commit": content["source_commit"], "installer": identity(installer),
               "registration_tested": register, "pdf_modules": modules, "uninstall": "passed"}
