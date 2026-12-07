@@ -7,6 +7,10 @@ on:
         description: Check the host and feeds without provisioning Craft
         type: boolean
         default: false
+      build_installer:
+        description: Build and verify an unsigned x64 installer artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,6 +88,39 @@ jobs:
           if ($changed.Count) { throw "The repeat ran or lost stages: $($changed -join ', ')" }
           "Verified reuse of all $($first.stages.Count) completed build stages."
           python -B scripts/windows-craft-build.py --work-dir $env:OKULAR_WORK --disk-report
+      - name: Package the tested Windows runtime
+        if: ${{ inputs.build_installer && !inputs.preflight_only }}
+        env:
+          OKULAR_WORK: ${{ steps.workspace.outputs.path }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis.zip'
+          $expected = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+          foreach ($mirror in 'downloads.sourceforge.net', 'master.dl.sourceforge.net', 'netix.dl.sourceforge.net') {
+            curl.exe --fail --location --silent --show-error --max-time 45 -o $archive "https://$mirror/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+            if ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $archive).Hash -ieq $expected) { break }
+          }
+          if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ine $expected) {
+            throw 'Unable to obtain the verified NSIS 3.13 archive.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $receipt = Get-Content -LiteralPath (Join-Path $env:OKULAR_WORK 'build-receipt.json') -Raw | ConvertFrom-Json
+          if ((Get-FileHash -LiteralPath (Join-Path $receipt.prefix 'bin/okular.exe')).Hash -ine $receipt.executable.sha256) {
+            throw 'Built executable hash mismatch.'
+          }
+          $pack = @('package', '--prefix', $receipt.prefix, '--work', (Join-Path $env:OKULAR_WORK 'package'),
+            '--makensis', (Join-Path $env:RUNNER_TEMP 'nsis-3.13/makensis.exe'), '--commit', $env:GITHUB_SHA)
+          python -B scripts/windows-installer.py @pack
+      - name: Upload the unsigned installer candidate
+        if: ${{ inputs.build_installer && !inputs.preflight_only }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: okular-windows-x64-installer
+          path: |
+            ${{ steps.workspace.outputs.path }}/package/Okular-Fork-*-x64.exe
+            ${{ steps.workspace.outputs.path }}/package/installer-sha256.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
       - name: Collect validation evidence
         if: ${{ always() && steps.workspace.outputs.path != '' }}
         env:
@@ -103,4 +140,40 @@ jobs:
           name: windows-craft-validation
           path: ${{ runner.temp }}/okular-validation
           if-no-files-found: error
+          retention-days: 14
+
+  installer-test:
+    if: ${{ inputs.build_installer && !inputs.preflight_only }}
+    needs: public-build
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13.17'
+          architecture: x64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: okular-windows-x64-installer
+          path: ${{ runner.temp }}/okular-candidate
+      - name: Verify install, desktop registration, PDF startup and uninstall
+        shell: pwsh
+        run: |
+          $candidate = Join-Path $env:RUNNER_TEMP 'okular-candidate'
+          $installer = Join-Path $candidate "Okular-Fork-$($env:GITHUB_SHA.Substring(0,12))-x64.exe"
+          $expected = (Get-Content -LiteralPath (Join-Path $candidate 'installer-sha256.txt') -Raw).Split()[0]
+          if ((Get-FileHash -LiteralPath $installer).Hash -ine $expected) { throw 'Installer digest mismatch.' }
+          $test = @('test', '--installer', $installer, '--register',
+            '--work', (Join-Path $env:RUNNER_TEMP 'okular-installed-test'), '--fixture', 'autotests/data/simple-multipage.pdf')
+          python -B scripts/windows-installer.py @test
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ always() }}
+        with:
+          name: okular-windows-installer-test
+          path: |
+            ${{ runner.temp }}/okular-installed-test/installer-test.json
+            ${{ runner.temp }}/okular-installed-test/installed-pdf.log
           retention-days: 14
