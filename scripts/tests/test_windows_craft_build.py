@@ -20,6 +20,33 @@ class PublicBuildTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.work = Path(temp.name).resolve()
 
+    def test_poppler_binary_cache_keys_actual_dependencies_and_recipe(self):
+        prefix = self.work / "prefix"
+        (prefix / "bin").mkdir(parents=True)
+        qt = prefix / "bin/Qt6Core.dll"
+        qt.write_bytes(b"first build")
+        host = {"msvc": "14.44", "sdk": "10.0.26100.0"}
+        recipes = {"poppler": "first recipe"}
+        first = BUILD["poppler_cache_key"](prefix, host, recipes)
+        (prefix / "bin/poppler.dll").write_bytes(b"built output")
+        self.assertEqual(first, BUILD["poppler_cache_key"](prefix, host, recipes))
+        qt.write_bytes(b"other Qt build")
+        second = BUILD["poppler_cache_key"](prefix, host, recipes)
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(second, BUILD["poppler_cache_key"](prefix, host, {"poppler": "other recipe"}))
+
+    def test_preferring_official_msys_server_keeps_mirror_fallback(self):
+        directory = self.work / "msys/etc/pacman.d"
+        directory.mkdir(parents=True)
+        mirrors = directory / "mirrorlist.msys"
+        mirrors.write_text("# Notes\nServer = https://mirror.msys2.org/msys/$arch/\n"
+                           "Server = https://repo.msys2.org/msys/$arch/\n", encoding="utf-8")
+        self.assertTrue(BUILD["prefer_msys_primary"](self.work))
+        self.assertEqual(mirrors.read_text(encoding="utf-8"), "# Notes\n"
+                         "Server = https://repo.msys2.org/msys/$arch/\n"
+                         "Server = https://mirror.msys2.org/msys/$arch/\n")
+        self.assertFalse(BUILD["prefer_msys_primary"](self.work))
+
     def test_passed_checkpoint_requires_matching_inputs_and_outputs(self):
         artifact = self.work / "output"
         inputs = {"input": "first"}

@@ -11,6 +11,10 @@ on:
         description: Build and verify an unsigned x64 installer artifact
         type: boolean
         default: false
+      test_poppler_cache:
+        description: Exercise the opt-in Poppler cache while building and resuming
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,14 +59,17 @@ jobs:
         env:
           OKULAR_WORK: ${{ steps.workspace.outputs.path }}
           PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+          TEST_POPPLER_CACHE: ${{ inputs.test_poppler_cache }}
         run: |
           $buildArgs = @('--work-dir', $env:OKULAR_WORK)
           if ($env:PREFLIGHT_ONLY -eq 'true') { $buildArgs += '--preflight-only' }
+          if ($env:TEST_POPPLER_CACHE -eq 'true') { $buildArgs += @('--poppler-cache-dir', ($env:OKULAR_WORK + '-poppler-cache')) }
           python -B scripts/windows-craft-build.py @buildArgs
       - name: Verify the clean install and checkpoint reuse
         if: ${{ !inputs.preflight_only }}
         env:
           OKULAR_WORK: ${{ steps.workspace.outputs.path }}
+          TEST_POPPLER_CACHE: ${{ inputs.test_poppler_cache }}
         run: |
           $receiptPath = Join-Path $env:OKULAR_WORK 'build-receipt.json'
           $first = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -AsHashtable
@@ -75,7 +82,9 @@ jobs:
             throw 'The build receipt does not confirm the expected checkout, toolchain and installed PDF tests.'
           }
 
-          python -B scripts/windows-craft-build.py --work-dir $env:OKULAR_WORK --skip-feed-check
+          $repeatArgs = @('--work-dir', $env:OKULAR_WORK, '--skip-feed-check')
+          if ($env:TEST_POPPLER_CACHE -eq 'true') { $repeatArgs += @('--poppler-cache-dir', ($env:OKULAR_WORK + '-poppler-cache')) }
+          python -B scripts/windows-craft-build.py @repeatArgs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $repeat = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -AsHashtable
           $stageNames = @($first.stages.Keys) + @($repeat.stages.Keys) | Sort-Object -Unique

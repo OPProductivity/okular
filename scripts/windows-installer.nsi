@@ -41,7 +41,9 @@ Function .onInit
 FunctionEnd
 
 Function OpenDefaults
-  ExecShell "open" "ms-settings:defaultapps"
+  ${If} $NoRegister != "1"
+    ExecShell "open" "ms-settings:defaultapps?registeredAppUser=Okular%20%28OPProductivity%20Fork%29"
+  ${EndIf}
 FunctionEnd
 
 Section

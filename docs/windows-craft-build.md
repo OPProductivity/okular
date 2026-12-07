@@ -2,6 +2,26 @@
 
 This guide builds the source in this repository. KDE's official Okular download does not contain these changes. The automated route has been verified from an empty Craft prefix on a separate Windows VM. It produces a functional source build. Exact binary hashes depend on the toolchain and dependency packages used.
 
+## Windows installer candidates
+
+The **Validate public Windows Craft build** Actions workflow accepts
+**Build and verify an unsigned x64 installer artifact**. Run it on the desired
+Git revision with **Check the host and feeds without provisioning Craft**
+disabled. After both jobs pass, download **okular-windows-x64-installer**
+and check the EXE against its bundled SHA-256. The artifacts expire after 14 days.
+The separate installer test job starts on another hosted Windows runner.
+It checks the payload, per-user PDF handler registration, independent PDF
+startup, and uninstall. These unsigned candidates are for evaluation.
+
+The installer puts the runtime under
+`%LOCALAPPDATA%\Programs\OPProductivity\Okular` by default. It runs per user
+and creates its own Start menu entry and PDF handler. In **Settings >
+Apps > Default apps**, select **Okular (OPProductivity Fork)** for `.pdf`.
+Install to an empty directory. To replace a previous packaged copy, uninstall
+that copy first. The uninstaller removes the files it installed and leaves
+per-user Okular settings and documents in place. Normal launches of
+different Okular builds can share the same user settings.
+
 ## Automated public build
 
 Install [Git for Windows](https://git-scm.com/install/windows), [Python 3.13 or newer](https://www.python.org/downloads/windows/), and the Visual Studio 2022 x64 C++ workload and SDK listed below. Allow at least 25 GiB of free space for a new build. Use a short workspace path on a local drive, outside synced folders. Run these commands in PowerShell.
@@ -12,6 +32,21 @@ Set-Location C:\src\okular
 python -B scripts/windows-craft-build.py --work-dir C:\OkBuild
 ```
 
+On a new PC, the PowerShell launcher can report and install missing
+prerequisites. Run it from a downloaded source tree or Git checkout.
+It ignores the Python Store alias and checks for a usable x64 CPython and
+the Visual Studio 2022 C++ tools, ATL, and SDK 26100. The optional
+`-InstallPrerequisites` switch runs WinGet for missing Git or Python and the
+verified Microsoft installer for missing Visual Studio components.
+Windows can prompt for elevation. The launcher checks whether the toolchain
+works after installation and leaves any restart to the user.
+
+```powershell
+.\scripts\windows-craft-setup.ps1 -WorkDir C:\OkBuild -PreflightOnly
+.\scripts\windows-craft-setup.ps1 -WorkDir C:\OkBuild -InstallPrerequisites
+.\scripts\windows-craft-setup.ps1 -WorkDir C:\OkBuild -Status
+```
+
 The script uses Visual Studio Installer's `vswhere` to find a Visual Studio
 2022 installation with the x64 C++ tools. Use `--vcvars` with the full path to
 `VC\Auxiliary\Build\vcvars64.bat` to select a different Visual Studio 2022
@@ -20,9 +55,11 @@ x64 program with the selected SDK, and reports whether the public package
 feeds respond. Use `--preflight-only` to run just those checks. The feed probes
 are advisory because Craft may already have the relevant archives or alternate
 mirrors. Use `--skip-feed-check` when resuming without network access.
-If an MSYS2 mirror times out or rate-limits a download, the script can retry
-with the primary MSYS2 server first in this workspace's mirror list. The
-fallback mirrors and package signature checks still apply.
+The workspace's MSYS2 setup prefers the official primary package server
+before its first pacman update. If a timeout, rate limit, or certificate error
+interrupts an older workspace, the builder can move the primary server ahead
+of the redirector and retry. TLS verification, package signature checks, and
+the fallback mirrors still apply.
 
 The first run needs an empty workspace. The script creates an isolated Python environment for the TLS
 certificate package and initializes KDE Craft with MSVC 2022 x64 and Ninja
@@ -58,6 +95,16 @@ results of the most recent completed build. Check `build-stages.json` for the
 latest attempt after an interruption. The logs and JSON receipts contain local filesystem paths.
 Review them before sharing.
 
+To try a binary cache across source-build workspaces, give the launcher
+`-PopplerCacheDir C:\OkCache\Poppler` or use
+`--poppler-cache-dir C:\OkCache\Poppler` with the Python builder. Use a
+trusted directory outside all build and source trees. The builder keys
+the cache to Craft, the recipes, the compiler and SDK, and the actual
+dependency DLLs provisioned before Poppler. Craft verifies the archive
+digest and configuration. It uses the pinned source recipe when a usable
+cache entry is unavailable. The cache is optional. Compare the Poppler stage
+and package log between otherwise comparable builds to measure the difference.
+
 ### Check disk use and retire generated output
 
 ```powershell
@@ -88,6 +135,17 @@ On 27 November 2026, the hosted build of `4b55dc196` installed from public
 inputs, passed 32 CTest tests and 12 Windows shell cases, and opened a PDF
 offscreen. The repeat run verified and reused all ten completed stages.
 [Build log and receipts](https://github.com/OPProductivity/okular/actions/runs/45994977444).
+
+On 7 December 2026 a fresh build on a second physical x64 PC built
+`6cb964e491048496a64ca2f6c13a0049657d4d96` using public inputs, MSVC
+14.44.35207, Windows SDK 10.0.26100.0, and Python 3.13.17. NMake/jom
+built the application and source dependencies. All 32 CTest tests and 12
+focused Windows shell cases passed, as did offscreen PDF startup, PDF
+launch through Explorer, and saving a highlight to a disposable PDF.
+The recorded build stages took 55 minutes, excluding the initial tools
+setup and Windows Default Apps selection. Of those stages, 44 minutes
+were Craft bootstrap and dependency preparation, including 15 minutes
+for the Poppler stage. These are measurements from one machine and run.
 
 The [package reconciliation](craft-overrides/PublicWindowsPackages.md)
 explains where the 54 unmatched entries from the recorded reference build

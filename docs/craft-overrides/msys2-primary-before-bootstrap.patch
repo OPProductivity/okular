@@ -1,0 +1,22 @@
+diff --git a/blueprints/dev-utils/_windows/msys-base/msys-base.py b/blueprints/dev-utils/_windows/msys-base/msys-base.py
+--- a/blueprints/dev-utils/_windows/msys-base/msys-base.py
++++ b/blueprints/dev-utils/_windows/msys-base/msys-base.py
+@@ -1,4 +1,5 @@
+ import io
+ import subprocess
++from pathlib import Path
+
+ import info
+@@ -29,4 +30,12 @@ class subinfo(info.infoclass):
+     def updateMsys(self):
+         msysDir = CraftStandardDirs.msysDir()
++        for mirrorlist in (Path(msysDir) / "etc/pacman.d").glob("mirrorlist.*"):
++            contents = mirrorlist.read_text(encoding="utf-8")
++            servers = [line for line in contents.splitlines() if line.startswith("Server = ")]
++            primary = next((line for line in servers if line.startswith("Server = https://repo.msys2.org/")), None)
++            if primary and primary != servers[0]:
++                contents = contents.replace(primary + "\n", "", 1)
++                mirrorlist.write_text(contents.replace(servers[0], primary + "\n" + servers[0], 1),
++                                      encoding="utf-8")
+         shell = shells.BashShell()
+         stopProcesses = MsysPackageBase.stopMsysProcesses

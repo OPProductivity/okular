@@ -28,7 +28,7 @@ To check the result, open two local PDFs in the built Okular and confirm that th
 
 Windows recovery copies are in `%LOCALAPPDATA%\okular\session-backups`. They contain document paths and recent-file history, so keep them private. To recover a previous session, close Okular, select a dated `okular-session-standard-*.ini` copy from before the unwanted change, and copy it to `%LOCALAPPDATA%\okularrc`. For an elevated fallback session, use the corresponding `elevated` copy and `%LOCALAPPDATA%\okular-elevated-sessionrc`. Keep the selected copy until the restored tabs have been checked. Ordinary startup uses the current session; it does not silently replace it with an older recovery copy.
 
-Craft's installation directory is chosen on your machine; this source does not depend on the maintainer's Windows paths. This fork currently provides source code and build instructions, not a prebuilt Windows installer. A clean clone of this public fork compiled fully with the maintainer's existing Craft dependencies (Windows, MSVC 2022 x64), and focused tab and session tests passed. A fresh installation of Craft on another Windows machine has not yet been tested.
+The [Windows build guide](docs/windows-craft-build.md) covers a fresh x64 build and the unsigned installer candidate produced by GitHub Actions. A clean build on a second physical Windows PC installed the fork from public sources and passed the automated tests, File Explorer PDF launch, and an annotation save. Installer candidates are retained as Actions artifacts for testing.
 
 ## Security hardening
 

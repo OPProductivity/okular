@@ -247,6 +247,57 @@ def prefer_msys_primary(prefix: Path) -> bool:
     return changed
 
 
+def poppler_cache_key(prefix: Path, host: dict, recipes: dict) -> str:
+    # Match the actual pre-Poppler DLLs. A cache entry from a different Qt or
+    # PDF dependency build must not be loaded even if the package names match.
+    inputs = {
+        **PROFILE, "msvc": host["msvc"], "sdk": host["sdk"],
+        "poppler_build_tests": False, "recipes": recipes,
+        "libraries": {file.name: file_digest(file) for file in sorted((prefix / "bin").glob("*.dll"))
+                      if not file.name.casefold().startswith("poppler")},
+    }
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def cached_poppler(work, prefix, host, recipes, cache_root, craft, env, log, override):
+    provision(log, [*craft, "--use-cache", "--install-deps", POPPLER_PACKAGE], env, prefix)
+    key = poppler_cache_key(prefix, host, recipes)
+    saved = cache_root / key
+    working = work / "poppler-cache" / key
+    if saved.is_dir() and not working.exists():
+        shutil.copytree(saved, working)
+    print(f"Poppler cache {key[:12]}: {('candidate available' if saved.is_dir() else 'new entry')}", flush=True)
+    options = ["--options", f"[Packager]CacheDir={working}",
+               "--options", "[Packager]CacheDirectTargetsOnly=True",
+               "--options", "[Packager]PackageSrc=False"]
+    # --no-cache also disables cache creation. A legacy Poppler build is
+    # corrected by the normal source path first, with no imported cache.
+    if "--no-cache" in override:
+        provision(log, [*craft, *override, POPPLER_PACKAGE], env, prefix)
+        return "source-legacy-repair"
+    provision(log, [*craft, *options, *override, "--create-cache", POPPLER_PACKAGE], env, prefix)
+    if not saved.exists() and any(working.rglob("manifest.json")):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="poppler-", dir=cache_root) as tmp:
+            copy = Path(tmp) / "entry"
+            shutil.copytree(working, copy)
+            try:
+                copy.rename(saved)
+            except FileExistsError:
+                pass  # Another independent build published the same input key.
+    return key
+
+
+def patch_bootstrap_msys(work: Path, tree: Path, env):
+    patch = SOURCE / "docs/craft-overrides/msys2-primary-before-bootstrap.patch"
+    apply = ["git", "-C", tree, "apply"]
+    applied = subprocess.run([*apply, "--reverse", "--check", patch], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if applied.returncode:
+        run(work / "bootstrap.log", [*apply, "--check", patch], env)
+        run(work / "bootstrap.log", [*apply, patch], env)
+
+
 def provision(log: Path, command, env, prefix: Path):
     start = log.stat().st_size if log.exists() else 0
     try:
@@ -255,7 +306,8 @@ def provision(log: Path, command, env, prefix: Path):
         with log.open("rb") as stream:
             stream.seek(start)
             output = stream.read()
-        if (b"pacman" not in output or not any(error in output for error in (b"error: 429", b"Connection timed out"))
+        if (b"pacman" not in output or not any(error in output for error in (
+                b"error: 429", b"Connection timed out", b"SSL certificate", b"certificate in certificate chain"))
                 or not prefer_msys_primary(prefix)):
             raise
         print("Retrying with the primary MSYS2 package mirror for this workspace.", flush=True)
@@ -284,6 +336,7 @@ def bootstrap(work: Path, prefix: Path, env):
         entry = craft if craft.is_file() else tree / "bin/craft.py"
         if not entry.is_file():
             raise ValueError(f"Incomplete Craft bootstrap in {prefix}. See {work / 'bootstrap.log'}.")
+        patch_bootstrap_msys(work, entry.parents[1], env)
         provision(work / "bootstrap.log", [python, "-u", entry, *NMAKE_OPTIONS, "craft"], env, prefix)
     if not craft.is_file():
         raise ValueError(f"Craft did not install its command-line entry point under {prefix}")
@@ -557,7 +610,8 @@ def build(work: Path, vcvars: Path, cmake: Path | None, args):
         replay["require_files"](cmake.parent, (cmake.name, "ctest.exe"))
     patch_dir = SOURCE / "docs/craft-overrides"
     recipes = {name: file_digest(patch_dir / name) for name in (
-        "pdf-dependencies-2026-11-17.patch", "libspectre-0.2.12-windows.diff")}
+        "pdf-dependencies-2026-11-17.patch", "libspectre-0.2.12-windows.diff",
+        "msys2-primary-before-bootstrap.patch")}
     python = work / "bootstrap-python/Scripts/python.exe"
     craft_entry = prefix / "craft/bin/craft.py"
     blueprints = prefix / "etc/blueprints/locations/craft-blueprints-kde"
@@ -597,9 +651,14 @@ def build(work: Path, vcvars: Path, cmake: Path | None, args):
             override = ["--ignoreInstalled", "--use-cache"]
         else:
             override = ["--use-cache"]
-        provision(package_logs[2], [*craft, *override, POPPLER_PACKAGE], env, prefix)
+        cache_key = None
+        if args.poppler_cache_dir:
+            cache_key = cached_poppler(work, prefix, host, recipes, args.poppler_cache_dir,
+                                       craft, env, package_logs[2], override)
+        else:
+            provision(package_logs[2], [*craft, *override, POPPLER_PACKAGE], env, prefix)
         write_json(poppler_profile, {"build_tests": False})
-        return {"log": package_logs[2].name}
+        return {"log": package_logs[2].name, "cache_key": cache_key}
 
     # Speech is installed before PDF/KDE dependencies so its Qt Declarative
     # build and ABI are selected before a dependent package can choose them.
@@ -616,7 +675,8 @@ def build(work: Path, vcvars: Path, cmake: Path | None, args):
         qt_outputs, prepare_qt,
     )
     poppler_record = stages.run(
-        "poppler", {"qt": qt_record["finished"], "recipes": recipes, "build_tests": False},
+        "poppler", {"qt": qt_record["finished"], "recipes": recipes, "build_tests": False,
+                    **({"cache_dir": str(args.poppler_cache_dir)} if args.poppler_cache_dir else {})},
         [poppler_profile, *poppler_outputs], prepare_poppler,
     )
 
@@ -792,6 +852,7 @@ def main():
     mode.add_argument("--recycle-build-output", action="store_true", help="Recycle verified generated build trees")
     parser.add_argument("--skip-feed-check", action="store_true", help="Skip the advisory network probes")
     parser.add_argument("--min-free-gib", type=float, help="Override the free-space check for this run")
+    parser.add_argument("--poppler-cache-dir", type=Path, help="Reuse a trusted local Poppler binary cache across workspaces")
     args = parser.parse_args()
     if sys.platform != "win32" or sys.version_info < (3, 13):
         raise ValueError("This utility requires Windows and Python 3.13 or newer.")
@@ -803,6 +864,11 @@ def main():
     work = requested.resolve()
     if work.is_relative_to(SOURCE) or SOURCE.is_relative_to(work):
         raise ValueError("Choose a build workspace separate from the Okular checkout.")
+    if args.poppler_cache_dir:
+        args.poppler_cache_dir = args.poppler_cache_dir.resolve()
+        if any(args.poppler_cache_dir.is_relative_to(path) or path.is_relative_to(args.poppler_cache_dir)
+               for path in (work, SOURCE)):
+            raise ValueError("Choose a Poppler cache outside the workspace and source tree.")
     storage_mode = args.disk_report or args.recycle_build_output
     if storage_mode:
         if requested != work:
