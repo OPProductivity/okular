@@ -27,6 +27,7 @@ DATA = (
     "certs", "etc/dbus-1", "etc/ssl", "etc/cacert.pem", "licenses", "qml",
     "share/fonts", "share/locale", "share/poppler", "translations",
 )
+NOTICE = re.compile(r"^(copying|copyright|licen[cs]e|notice)([._-].*)?$", re.IGNORECASE)
 BUILD_PLUGINS = {"designer", "qmllint", "qmlls", "qmltooling"}
 BUILD_DLLS = {"libclang.dll", "llvm-c.dll", "lto.dll", "liblldb.dll", "libremarks.dll"}
 BUILD_SUFFIXES = {".a", ".cmake", ".exp", ".la", ".lib", ".obj", ".pc", ".pdb", ".prl"}
@@ -63,6 +64,9 @@ def runtime_paths(prefix):
     for path in (prefix / "libexec").glob("*.exe"):
         if path.name.startswith("gpg-") or path.name in {"keyboxd.exe", "scdaemon.exe"}:
             yield path
+    for path in (prefix / "share/doc").rglob("*"):
+        if NOTICE.fullmatch(path.name):
+            yield path
 
 
 def package(prefix, work, makensis, commit):
@@ -86,6 +90,12 @@ def package(prefix, work, makensis, commit):
         shutil.copyfile(source, dest)
     # Resolve Qt plugins and QML relative to the installed executable.
     (payload / "bin/qt.conf").write_text("[Paths]\nPrefix=..\nLibraryExecutables=bin\n", encoding="ascii")
+    shutil.copytree(HERE.parent / "LICENSES", payload / "licenses/Okular")
+    (payload / "licenses/Okular/SOURCE.txt").write_text(
+        f"Okular Windows fork source: https://github.com/OPProductivity/okular/tree/{commit}\n"
+        f"Build and dependency recipes: https://github.com/OPProductivity/okular/blob/{commit}/docs/windows-craft-build.md\n",
+        encoding="utf-8",
+    )
     files = sorted(path.relative_to(payload) for path in payload.rglob("*") if path.is_file())
     manifest = {"source_commit": commit, "arch": "x64", "files": {
         path.as_posix(): identity(payload / path) for path in files
